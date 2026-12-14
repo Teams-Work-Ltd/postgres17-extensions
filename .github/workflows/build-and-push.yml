@@ -1,0 +1,120 @@
+name: Build and Push Postgres Image
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["*"]
+    paths:
+      - "Dockerfile"
+      - "docker-entrypoint-initdb.d/**"
+      - "docker-upgrade-entrypoint.sh"
+      - "tests/**"
+      - ".github/workflows/**"
+      - ".dockerignore"
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # weekly rebuild to pick up Wolfi package security fixes
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: blacksmith-4vcpu-ubuntu-2404
+          - platform: linux/arm64
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check shell syntax
+        run: |
+          for script in docker-upgrade-entrypoint.sh docker-entrypoint-initdb.d/*.sh tests/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        run: docker buildx build --platform "${{ matrix.platform }}" --load -t postgres17-extensions:test .
+
+      - name: Select runtime platform
+        run: echo 'DOCKER_DEFAULT_PLATFORM=${{ matrix.platform }}' >> "$GITHUB_ENV"
+
+      - name: Fresh install tests
+        run: tests/fresh.sh postgres17-extensions:test
+
+      - name: Upgrade from official Debian postgres:17
+        run: tests/upgrade.sh postgres17-extensions:test postgres:17-trixie
+
+      - name: Preload configuration tests
+        run: tests/preload.sh postgres17-extensions:test
+
+  build-and-push:
+    needs: test
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Extract Postgres version from Dockerfile
+        id: postgres-version
+        run: |
+          VERSION=$(sed -nE 's/^ARG PG_MAJOR=([0-9]+)$/\1/p' Dockerfile)
+          if [ -z "$VERSION" ]; then
+            echo "Unable to determine Postgres version" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Using Postgres version: $VERSION"
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=ref,event=tag
+            type=raw,value=${{ steps.postgres-version.outputs.version }},enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=sha,format=long
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64,amd64
+
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: useblacksmith/build-push-action@v2
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/arm64,linux/amd64
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
