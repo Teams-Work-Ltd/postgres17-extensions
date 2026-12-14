@@ -66,8 +66,8 @@ jobs:
       - name: Build image
         uses: useblacksmith/build-push-action@v2
         with:
-          # Refresh Wolfi packages even when the base image digest hasn't changed.
-          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          # Release tags are built only once, so refresh Wolfi packages even if the base digest is unchanged.
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
           pull: true
           context: .
           platforms: ${{ matrix.platform }}
