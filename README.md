@@ -140,10 +140,9 @@ Volumes initialized with this image store `pg_cron` and `pg_hint_plan` in their 
 The workflow in `.github/workflows/build-and-push.yml`:
 
 - Triggers on pushes/PRs touching Docker-related files, tests or workflows (including git tags), weekly on Monday, plus manual dispatch
-- Tests `linux/amd64` and `linux/arm64` on matching native Blacksmith runners before publishing: fresh installations, extension versions against RDS, PostGIS, raster and pgRouting functions, moving a volume from the official `postgres:17` image, restarts, rollback, actual comment hints and custom preload settings
-- Reads the Postgres major version from `ARG PG_MAJOR` in the `Dockerfile`
-- Builds multi-arch images (`linux/amd64`, `linux/arm64`) using Buildx + QEMU
-- Publishes tags to GitHub Container Registry (GHCR) with ref, PR, SHA, and Postgres version tags
+- Builds `linux/amd64` and `linux/arm64` once each, on matching native Blacksmith runners, and tests each image: fresh installations, extension versions against RDS, PostGIS, raster and pgRouting functions, moving a volume from the official `postgres:17` image, restarts, rollback, actual comment hints and custom preload settings
+- Outside pull requests, pushes each tested image to GitHub Container Registry (GHCR) by digest, then joins the two into multi-arch tags: branch, git tag, SHA, and the Postgres major version read from `ARG PG_MAJOR` in the `Dockerfile`
+- Pull requests build and test only; they publish nothing
 
 The weekly run refreshes `main`, `17` and the SHA tags with the latest Wolfi packages. Release tags such as `v1.0.0` are only built when the git tag is pushed, so cut a new release to ship security fixes to consumers that pin a version.
 
