@@ -57,12 +57,18 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - name: Set up Docker builder
+        uses: useblacksmith/setup-docker-builder@v2
+        with:
+          # Keep pull request builds separate from images that can be published.
+          cache-key: ${{ github.event_name == 'pull_request' && 'Dockerfile-pr' || 'Dockerfile' }}
 
       - name: Build image
-        uses: docker/build-push-action@v7
+        uses: useblacksmith/build-push-action@v2
         with:
+          # Refresh Wolfi packages even when the base image digest hasn't changed.
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          pull: true
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -94,7 +100,7 @@ jobs:
       - name: Push image by digest
         if: github.event_name != 'pull_request'
         id: push
-        uses: docker/build-push-action@v7
+        uses: useblacksmith/build-push-action@v2
         with:
           context: .
           platforms: ${{ matrix.platform }}
